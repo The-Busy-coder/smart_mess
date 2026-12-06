@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function isAdmin() { return verified() && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role == 'admin'; }
+
+    // Daily cut-off shared by opt-outs and menu edits: changes for day D stop at cutoffHour:00 on D-1
+    // (time zone = utcOffsetMinutes). Values come from config/public; defaults are 21 (9 PM) and 330 (IST).
+    function pub() { return exists(/databases/$(db)/documents/config/public) ? get(/databases/$(db)/documents/config/public).data : {}; }
+    function cutoffOpen(day) {
+      let p = day.split('-');
+      return request.time < timestamp.date(int(p[0]), int(p[1]), int(p[2])) - duration.value(1, 'd')
+             + duration.value(pub().get('cutoffHour', 21), 'h') - duration.value(pub().get('utcOffsetMinutes', 330), 'm');
+    }
+
+    // User docs are created only by the claimRole Cloud Function (Admin SDK bypasses rules).
+    match /users/{uid} {
+      allow read: if request.auth.uid == uid || isAdmin();
+      allow create: if false;
+      allow update: if isAdmin() || (request.auth.uid == uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'rollNo', 'familyEmail', 'familyConsent'])
+        && request.resource.data.get('familyEmail', '').size() < 120);
+    }
+    match /config/public { allow read: if verified(); allow write: if isAdmin(); }
+    match /config/{d} { allow read, write: if isAdmin(); }
+    // adminRequests and mail are server-only (no client rules => denied).
+    // Written only by the Raspberry Pi (service account bypasses rules).
+    match /meals/{id} {
+      allow read: if verified() && (resource.data.studentId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+    // Evidence photos: written only by the Pi (Admin SDK); only admins can read them.
+    match /evidence/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /config/rewards { allow read: if verified(); allow write: if isAdmin(); }
+    match /rewards/{id} { allow read: if verified(); allow write: if isAdmin(); }
+    // Redemptions and the leaderboard are written only by Cloud Functions.
+    match /redemptions/{id} { allow read: if verified() && (resource.data.studentId == request.auth.uid || isAdmin()); allow write: if false; }
+    match /leaderboard/{id} { allow read: if verified(); allow write: if false; }
+    match /dailyStats/{id} { allow read: if isAdmin(); allow write: if false; }
+    // Incidents are created by Cloud Functions. Admins may only dismiss a pending one; sending goes through sendIncidentReport.
+    match /incidents/{id} {
+      allow read: if verified() && (resource.data.studentId == request.auth.uid || isAdmin());
+      allow update: if isAdmin() && resource.data.status == 'pending' && request.resource.data.status == 'dismissed'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'decidedBy', 'decidedAt']);
+      allow create, delete: if false;
+    }
+    // Registration face photo (small JPEG as text). The student writes their own; the Pi reads it with the Admin SDK.
+    match /faceEnrollments/{uid} {
+      allow read: if verified() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if verified() && request.auth.uid == uid && request.resource.data.consent == true
+                            && request.resource.data.photo is string && request.resource.data.photo.size() < 300000
+                            && request.resource.data.keys().hasOnly(['photo', 'consent', 'name', 'rollNo', 'createdAt', 'updatedAt'])
+                            && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role == 'student';
+      allow delete: if isAdmin();   // lets an admin ask a student to retake the photo
+    }
+    match /auditLog/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.adminId == request.auth.uid;
+    }
+    match /menu/{d} { allow read: if verified(); allow write: if isAdmin() && cutoffOpen(d); }
+    match /optouts/{id} {
+      allow read: if verified() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create, update: if verified() && request.resource.data.uid == request.auth.uid
+                            && id == request.auth.uid + '_' + request.resource.data.date && cutoffOpen(request.resource.data.date);
+    }
+    match /complaints/{id} {
+      allow read: if verified() && (resource.data.studentId == request.auth.uid || isAdmin());
+      allow create: if verified() && request.resource.data.studentId == request.auth.uid
+                    && request.resource.data.status == 'pending';
+      allow update: if isAdmin();
+    }
+  }
+}

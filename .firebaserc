@@ -1,0 +1,11 @@
+{
+  "projects": {},
+  "targets": {},
+  "etags": {
+    "smart-mess-df6f3": {
+      "extensionInstances": {
+        "firestore-send-email": "24d19841cf2090e59d9ceb303a42371be5e0326097dde35d1d963523310bf5ce"
+      }
+    }
+  }
+}

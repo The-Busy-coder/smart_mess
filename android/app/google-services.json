@@ -1,0 +1,49 @@
+{
+  "project_info": {
+    "project_number": "231364474858",
+    "firebase_url": "https://smart-mess-df6f3-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "smart-mess-df6f3",
+    "storage_bucket": "smart-mess-df6f3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:231364474858:android:a6f085e18822fb506f6493",
+        "android_client_info": {
+          "package_name": "com.example.smart_mess"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCD2cqABdG669JAk0YvKSNl8SFeiivvhOw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:231364474858:android:e8ea038d48f5056b6f6493",
+        "android_client_info": {
+          "package_name": "com.mess.smartMess"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCD2cqABdG669JAk0YvKSNl8SFeiivvhOw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
