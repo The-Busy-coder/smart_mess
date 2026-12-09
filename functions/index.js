@@ -135,7 +135,7 @@ const DEFAULTS = {
   cleanMax: 5, lowMax: 20, moderateMax: 50,                      // waste % bands
   cleanPoints: 10, lowPoints: 5, moderatePoints: 0, highPoints: -5,
   moderateMeter: 10, highMeter: 25, resetDays: 5, optOutPoints: 2,
-  incidentMeter: 75, incidentGraceHours: 24,                     // report threshold; hours the student gets to respond
+  incidentMeter: 75, incidentGraceHours: 24, countUnverified: true,                     // report threshold; hours the student gets to respond
 };
 async function loadRules() {
   const [r, p] = await Promise.all([db.doc('config/rewards').get(), db.doc('config/public').get()]);
@@ -212,19 +212,51 @@ async function requireAdmin(req) {
   if (!u.exists || u.data().role !== 'admin') throw new HttpsError('permission-denied', 'Admins only.');
 }
 
+// Points a student has this month: same formula as the app's Home screen (lib/month_stats.dart).
+async function monthlyPoints(uid, R, tx) {
+  const get = (q) => tx.get(q);
+  const off = R.utcOffsetMinutes, today = dayStr(Date.now(), off), monthKey = today.slice(0, 7);
+  const [meals, opts, reds] = await Promise.all([
+    get(db.collection('meals').where('studentId', '==', uid)),
+    get(db.collection('optouts').where('uid', '==', uid)),
+    get(db.collection('redemptions').where('studentId', '==', uid)),
+  ]);
+  let pts = 0;
+  const eaten = new Set();
+  meals.forEach((d) => {
+    const m = d.data();
+    if (!m.date) return;
+    const day = dayStr(m.date.toMillis(), off);
+    if (!day.startsWith(monthKey) || (m.identityVerified === false && !R.countUnverified)) return;
+    const p = Number(m.wastePct) || 0;
+    pts += p <= R.cleanMax ? R.cleanPoints : p < R.lowMax ? R.lowPoints : p < R.moderateMax ? R.moderatePoints : R.highPoints;
+    eaten.add(`${day}|${m.meal}`);
+  });
+  opts.forEach((d) => {
+    const o = d.data();
+    if (!o.date || !o.date.startsWith(monthKey) || o.date > today) return;
+    (o.meals || []).forEach((m) => { if (!eaten.has(`${o.date}|${m}`)) pts += R.optOutPoints; });
+  });
+  reds.forEach((d) => {
+    const r = d.data();
+    if (r.createdAt && dayStr(r.createdAt.toMillis(), off).startsWith(monthKey)) pts -= Number(r.cost) || 0;
+  });
+  return Math.max(0, pts);
+}
+
 // Student spends points and gets a one-time code to show at the counter.
 exports.redeemReward = onCall(async (req) => {
   if (!req.auth || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'Sign in with a verified email.');
   const uid = req.auth.uid, rewardId = String(req.data?.rewardId || '');
   if (!rewardId || rewardId.includes('/')) throw new HttpsError('invalid-argument', 'Unknown reward.');
   const code = crypto.randomBytes(4).toString('hex').toUpperCase();
+  const R = await loadRules();
   return db.runTransaction(async (tx) => {
     const [rw, user] = await Promise.all([tx.get(db.doc(`rewards/${rewardId}`)), tx.get(db.doc(`users/${uid}`))]);
     if (!rw.exists || !rw.data().active) throw new HttpsError('not-found', 'This reward is not available.');
     if (!user.exists || user.data().role !== 'student') throw new HttpsError('permission-denied', 'Only students can redeem rewards.');
-    const cost = Number(rw.data().cost), points = user.data().points || 0;
+    const cost = Number(rw.data().cost), points = await monthlyPoints(uid, R, tx);
     if (!(cost > 0) || points < cost) throw new HttpsError('failed-precondition', 'Not enough points.');
-    tx.update(user.ref, { points: points - cost });
     tx.create(db.doc(`redemptions/${code}`), {
       studentId: uid, studentName: user.data().name || '', rollNo: user.data().rollNo || '',
       rewardId, title: rw.data().title, cost, status: 'issued',

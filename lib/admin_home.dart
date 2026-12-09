@@ -189,11 +189,18 @@ class _OverviewState extends State<_Overview> {
                 isEqualTo: _day(DateTime.now().add(const Duration(days: 1))))
             .snapshots(),
         builder: (c, s) {
-          final counts = {for (final m in _mealNames) m: 0};
+          final counts = {for (final m in _mealNames) m: <String>{}};
+
           for (final d in s.data?.docs ??
               <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
-            for (final m in List<String>.from(d['meals'] ?? [])) {
-              if (counts.containsKey(m)) counts[m] = counts[m]! + 1;
+            final uid = d.data()['uid'] as String?;
+
+            if (uid == null || uid.isEmpty) continue;
+
+            for (final m in List<String>.from(d.data()['meals'] ?? [])) {
+              if (counts.containsKey(m)) {
+                counts[m]!.add(uid);
+              }
             }
           }
           return Material(
@@ -235,7 +242,7 @@ class _OverviewState extends State<_Overview> {
                                 Text(
                                     _total == null
                                         ? '–'
-                                        : '${_total! - counts[m]!}',
+                                        : '${_total! - counts[m]!.length}',
                                     style: t.headlineMedium?.copyWith(
                                         color: onHero,
                                         fontWeight: FontWeight.bold)),
@@ -1723,7 +1730,7 @@ class _RewardsAdminState extends State<_RewardsAdmin> {
   }
 }
 
-// ======================= Phase 3 =======================
+// 3
 Future<void> _logView(String mealId, [String? studentId]) =>
     _db.collection('auditLog').add({
       'adminId': FirebaseAuth.instance.currentUser!.uid,
@@ -1733,7 +1740,6 @@ Future<void> _logView(String mealId, [String? studentId]) =>
       'at': FieldValue.serverTimestamp(),
     }).then((_) {}, onError: (_) {});
 
-/// Looks up user names by id (batched). load() returns true only when something new was fetched.
 class _Names {
   final Map<String, String> _m = {};
   final Set<String> _req = {};
@@ -1851,7 +1857,7 @@ class _Planning extends StatefulWidget {
 
 class _PlanningState extends State<_Planning> {
   static const _buffer =
-      0.05; // cook 5% extra (placeholder: adjust to your kitchen)
+      0.05; // cook 5% extra   ---------------------------------------------------->>>>>>>>>>>>>>>>>>> buffer meal
   DateTime _date = DateTime.now().add(const Duration(days: 1));
   int? _students;
   List<Map<String, dynamic>> _hist = [];
@@ -1976,18 +1982,26 @@ class _PlanningState extends State<_Planning> {
       StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: _opt,
         builder: (c, s) {
-          final out = {for (final m in _mealNames) m: 0};
+          final out = {for (final m in _mealNames) m: <String>{}};
+
           for (final d in s.data?.docs ??
               <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
-            for (final m in List<String>.from(d['meals'] ?? [])) {
-              if (out.containsKey(m)) out[m] = out[m]! + 1;
+            final uid = d.data()['uid'] as String?;
+
+            if (uid == null || uid.isEmpty) continue;
+
+            for (final m in List<String>.from(d.data()['meals'] ?? [])) {
+              if (out.containsKey(m)) {
+                out[m]!.add(uid);
+              }
             }
           }
           return Column(children: [
             for (final m in _mealNames)
               Builder(builder: (_) {
                 final total = _students ?? 0,
-                    elig = (total - out[m]!).clamp(0, total);
+                    optedOut = out[m]!.length,
+                    elig = (total - optedOut).clamp(0, total);
                 final (rate, days) = _showUp(m);
                 final expected = rate == null ? elig : (elig * rate).round(),
                     cook = (expected * (1 + _buffer)).ceil(),
@@ -2026,14 +2040,13 @@ class _PlanningState extends State<_Planning> {
                               ]),
                               const SizedBox(height: 8),
                               Text(
-                                  '$total students − ${out[m]} opted out = $elig eligible'
+                                  '$total students − $optedOut opted out = $elig eligible'
                                   '${rate == null ? '' : '\nUsually ${(rate * 100).round()}% of them eat (last $days days) → about $expected diners'}',
                                   style: t.bodyMedium),
                               if (rate == null)
                                 Padding(
                                     padding: const EdgeInsets.only(top: 4),
-                                    child: Text(
-                                        'No history yet, so this assumes every eligible student eats. Tap "Refresh stats" after the Pi has recorded some meals.',
+                                    child: Text('No history yet',
                                         style: t.bodySmall?.copyWith(
                                             color: cs.onSurfaceVariant))),
                               if (waste >= 30)

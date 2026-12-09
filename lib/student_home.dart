@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'cutoff.dart';
+import 'month_stats.dart';
 
 final _db = FirebaseFirestore.instance;
 String _day(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
@@ -205,6 +206,30 @@ class _StudentHomeState extends State<StudentHome> {
 }
 
 // ---------- Home ----------
+class _Greeting extends StatelessWidget {
+  final String uid;
+  const _Greeting({required this.uid});
+  @override
+  Widget build(BuildContext context) =>
+      StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: _db.doc('users/$uid').snapshots(),
+        builder: (c, s) {
+          final first =
+              '${s.data?.data()?['name'] ?? ''}'.trim().split(' ').first;
+          final t = Theme.of(c).textTheme, cs = Theme.of(c).colorScheme;
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(first.isEmpty ? 'Hello!' : 'Hi, $first',
+                    style:
+                        t.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+                Text(DateFormat('EEEE, d MMMM').format(DateTime.now()),
+                    style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+              ]);
+        },
+      );
+}
+
 class _Dashboard extends StatelessWidget {
   final String uid;
   const _Dashboard({required this.uid});
@@ -232,172 +257,156 @@ class _Dashboard extends StatelessWidget {
                       ]))));
 
   @override
-  Widget build(BuildContext context) =>
-      StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: _db.doc('users/$uid').snapshots(),
-        builder: (c, s) {
-          final m = s.data?.data();
-          if (m == null)
-            return const Center(child: CircularProgressIndicator());
-          final cs = Theme.of(c).colorScheme, t = Theme.of(c).textTheme;
-          final meter = ((m['wasteMeter'] ?? 0) as num)
-              .toDouble()
-              .clamp(0.0, 100.0)
-              .toDouble();
-          final points = (m['points'] ?? 0) as num,
-              streak = ((m['streak'] ?? 0) as num).toInt();
-          final best = ((m['bestStreak'] ?? m['streak'] ?? 0) as num)
-              .toInt(); // badges stay unlocked once earned
-          final first = '${m['name'] ?? ''}'.trim().split(' ').first;
-          final color = _levelColor(meter), clean = streak.clamp(0, 5);
-          final title = meter < 30
-              ? 'Looking good!'
-              : meter < 60
-                  ? 'Getting high'
-                  : 'Time to clean your plate';
-          final sub = meter < 30
-              ? 'Your plate habits are great. Keep it up.'
-              : meter < 60
-                  ? 'Try to finish what you take.'
-                  : 'Repeated high waste may be reported.';
-          final next =
-              [7, 30, 100].firstWhere((n) => best < n, orElse: () => 0);
-          return ListView(padding: const EdgeInsets.all(16), children: [
-            Text(first.isEmpty ? 'Hello!' : 'Hi, $first',
-                style: t.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
-            Text(DateFormat('EEEE, d MMMM').format(DateTime.now()),
-                style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
-            _IncidentBanner(uid: uid),
-            const SizedBox(height: 16),
-            Card(
-                elevation: 0,
-                color: cs.surfaceContainerLow,
-                shape: _round(24),
-                child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Row(children: [
-                      SizedBox(
-                          width: 112,
-                          height: 112,
-                          child: TweenAnimationBuilder<double>(
-                              tween: Tween(end: meter / 100),
-                              duration: const Duration(milliseconds: 700),
-                              builder: (_, v, __) =>
-                                  Stack(fit: StackFit.expand, children: [
-                                    CircularProgressIndicator(
-                                        value: v,
-                                        strokeWidth: 12,
-                                        strokeCap: StrokeCap.round,
-                                        backgroundColor: color.withAlpha(35),
-                                        color: color),
-                                    Center(
-                                        child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                          Text('${(v * 100).round()}%',
-                                              style: t.headlineSmall?.copyWith(
-                                                  fontWeight: FontWeight.bold)),
-                                          Text('waste meter',
-                                              style: t.labelSmall)
-                                        ])),
-                                  ]))),
-                      const SizedBox(width: 20),
-                      Expanded(
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                            Text(title,
-                                style: t.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.bold, color: color)),
-                            const SizedBox(height: 4),
-                            Text(sub, style: t.bodySmall),
-                            const SizedBox(height: 12),
-                            if (meter > 0) ...[
-                              Row(children: [
-                                for (var i = 0; i < 5; i++)
-                                  Padding(
-                                      padding: const EdgeInsets.only(right: 4),
+  Widget build(BuildContext context) => MonthStatsBuilder(
+      uid: uid,
+      builder: (c, st, r) {
+        final cs = Theme.of(c).colorScheme, t = Theme.of(c).textTheme;
+        final avg = st.avgWaste;
+        final color = avg == null
+            ? cs.outline
+            : avg < r['lowMax']!
+                ? Colors.green
+                : avg < r['moderateMax']!
+                    ? Colors.orange
+                    : Colors.red;
+        final title = avg == null
+            ? 'No meals yet'
+            : avg < r['lowMax']!
+                ? 'Looking good!'
+                : avg < r['moderateMax']!
+                    ? 'Room to improve'
+                    : 'Time to clean your plate';
+        final sub = avg == null
+            ? 'Your results appear here after your first meal this month.'
+            : 'Average of ${st.meals} meal${st.meals == 1 ? '' : 's'} this month, up to your last meal on ${DateFormat('EEE, d MMM, h:mm a').format(st.lastMeal!)}.';
+        final next =
+            st.badges.firstWhere((n) => st.bestStreak < n, orElse: () => 0);
+        final left = next - st.streak;
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          _Greeting(uid: uid),
+          _IncidentBanner(uid: uid),
+          const SizedBox(height: 12),
+          Chip(
+              avatar: const Icon(Icons.event_repeat, size: 18),
+              label: Text(
+                  '${DateFormat('MMMM yyyy').format(st.monthStart)} · renews on ${DateFormat('d MMMM').format(st.nextReset)} (${st.daysLeft} day${st.daysLeft == 1 ? '' : 's'} left)')),
+          const SizedBox(height: 8),
+          Card(
+              elevation: 0,
+              color: cs.surfaceContainerLow,
+              shape: _round(24),
+              child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Row(children: [
+                    SizedBox(
+                        width: 112,
+                        height: 112,
+                        child: TweenAnimationBuilder<double>(
+                            tween: Tween(end: (avg ?? 0) / 100),
+                            duration: const Duration(milliseconds: 700),
+                            builder: (_, v, __) =>
+                                Stack(fit: StackFit.expand, children: [
+                                  CircularProgressIndicator(
+                                      value: v,
+                                      strokeWidth: 12,
+                                      strokeCap: StrokeCap.round,
+                                      backgroundColor: color.withAlpha(35),
+                                      color: color),
+                                  Center(
+                                      child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                        Text(
+                                            avg == null
+                                                ? '–'
+                                                : '${avg.round()}%',
+                                            style: t.headlineSmall?.copyWith(
+                                                fontWeight: FontWeight.bold)),
+                                        Text('overall waste',
+                                            style: t.labelSmall)
+                                      ])),
+                                ]))),
+                    const SizedBox(width: 20),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text(title,
+                              style: t.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold, color: color)),
+                          const SizedBox(height: 4),
+                          Text(sub, style: t.bodySmall),
+                        ])),
+                  ]))),
+          const SizedBox(height: 4),
+          Row(children: [
+            _tile(c, Icons.stars, Colors.amber.shade700, '${st.points}',
+                'Points this month'),
+            _tile(c, Icons.local_fire_department, Colors.deepOrange,
+                '${st.streak}', 'Day streak'),
+          ]),
+          Card(
+              elevation: 0,
+              color: cs.surfaceContainerLow,
+              shape: _round(),
+              child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Badges this month',
+                            style: t.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 12),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              for (final n in st.badges)
+                                Column(children: [
+                                  CircleAvatar(
+                                      radius: 26,
+                                      backgroundColor: st.bestStreak >= n
+                                          ? Colors.amber.withAlpha(60)
+                                          : cs.surfaceContainerHighest,
                                       child: Icon(
-                                          i < clean
-                                              ? Icons.check_circle
-                                              : Icons.circle_outlined,
-                                          size: 20,
-                                          color: i < clean
-                                              ? Colors.green
-                                              : cs.outline))
-                              ]),
-                              const SizedBox(height: 4),
-                              Text('$clean of 5 clean-plate days to reset',
-                                  style: t.labelSmall),
-                            ] else
-                              Text('Your meter is clear.',
-                                  style: t.labelMedium),
-                          ])),
-                    ]))),
-            const SizedBox(height: 4),
-            Row(children: [
-              _tile(c, Icons.stars, Colors.amber.shade700, '$points',
-                  'Reward points'),
-              _tile(c, Icons.local_fire_department, Colors.deepOrange,
-                  '$streak', 'Day streak'),
-            ]),
-            Card(
-                elevation: 0,
-                color: cs.surfaceContainerLow,
-                shape: _round(),
-                child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Badges',
-                              style: t.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 12),
-                          Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceAround,
-                              children: [
-                                for (final n in [7, 30, 100])
-                                  Column(children: [
-                                    CircleAvatar(
-                                        radius: 26,
-                                        backgroundColor: best >= n
-                                            ? Colors.amber.withAlpha(60)
-                                            : cs.surfaceContainerHighest,
-                                        child: Icon(
-                                            best >= n
-                                                ? Icons.workspace_premium
-                                                : Icons.lock_outline,
-                                            size: 28,
-                                            color: best >= n
-                                                ? Colors.amber.shade800
-                                                : cs.outline)),
-                                    const SizedBox(height: 4),
-                                    Text('$n-day', style: t.labelMedium)
-                                  ])
-                              ]),
-                          const SizedBox(height: 14),
-                          if (next == 0)
-                            const Text('All badges unlocked. Amazing!')
-                          else ...[
-                            ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: LinearProgressIndicator(
-                                    value: streak / next, minHeight: 8)),
-                            const SizedBox(height: 6),
-                            Text(
-                                '${next - streak} more clean day${next - streak == 1 ? '' : 's'} to the $next-day badge',
-                                style: t.bodySmall),
-                          ],
-                        ]))),
-            const SizedBox(height: 8),
-            Text('Recent meals',
-                style: t.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            _MealList(uid: uid, limit: 7),
-          ]);
-        },
-      );
+                                          st.bestStreak >= n
+                                              ? Icons.workspace_premium
+                                              : Icons.lock_outline,
+                                          size: 28,
+                                          color: st.bestStreak >= n
+                                              ? Colors.amber.shade800
+                                              : cs.outline)),
+                                  const SizedBox(height: 4),
+                                  Text('$n-day', style: t.labelMedium)
+                                ])
+                            ]),
+                        const SizedBox(height: 14),
+                        if (next == 0)
+                          const Text('All badges unlocked this month. Amazing!')
+                        else ...[
+                          ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: LinearProgressIndicator(
+                                  value: (st.streak / next).clamp(0.0, 1.0),
+                                  minHeight: 8)),
+                          const SizedBox(height: 6),
+                          Text(
+                              '$left more clean day${left == 1 ? '' : 's'} in a row to the $next-day badge',
+                              style: t.bodySmall),
+                        ],
+                        const SizedBox(height: 6),
+                        Text(
+                            'Points, streak and badges start again on the 1st of every month.',
+                            style: t.labelSmall
+                                ?.copyWith(color: cs.onSurfaceVariant)),
+                      ]))),
+          const SizedBox(height: 8),
+          Text('Recent meals',
+              style: t.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          _MealList(uid: uid, limit: 7),
+        ]);
+      });
 }
 
 /// Student's recent meals. [trailing] lets the Complaints tab add its own actions.
@@ -1062,10 +1071,10 @@ class _RewardsState extends State<_Rewards> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: _db.doc('users/${widget.uid}').snapshots(),
-      builder: (c, us) {
-        final points = ((us.data?.data()?['points'] ?? 0) as num).toInt();
+    return MonthStatsBuilder(
+      uid: widget.uid,
+      builder: (c, st, rules) {
+        final points = st.points;
         return ListView(padding: const EdgeInsets.all(16), children: [
           Card(
               elevation: 0,
@@ -1083,7 +1092,7 @@ class _RewardsState extends State<_Rewards> {
                               style: t.displaySmall?.copyWith(
                                   fontWeight: FontWeight.bold,
                                   color: cs.onPrimaryContainer)),
-                          Text('reward points',
+                          Text('points this month (start again on the 1st)',
                               style: TextStyle(color: cs.onPrimaryContainer))
                         ]),
                   ]))),
